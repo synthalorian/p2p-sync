@@ -16,6 +16,8 @@ const (
 	MsgFileRequest MessageType = "file_request"
 	MsgFileData    MessageType = "file_data"
 	MsgFileDone    MessageType = "file_done"
+
+	maxMessageSize = 64 << 20
 )
 
 type Message struct {
@@ -55,6 +57,9 @@ func ReadMessage(conn net.Conn) (*Message, error) {
 	var length uint32
 	if err := binary.Read(conn, binary.BigEndian, &length); err != nil {
 		return nil, fmt.Errorf("read length: %w", err)
+	}
+	if length == 0 || length > maxMessageSize {
+		return nil, fmt.Errorf("invalid message length %d", length)
 	}
 	buf := make([]byte, length)
 	if _, err := io.ReadFull(conn, buf); err != nil {
