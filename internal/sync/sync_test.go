@@ -8,6 +8,10 @@ import (
 	"runtime"
 	stdsync "sync"
 	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/synth/p2p-sync/internal/transport"
 )
 
 func TestScanRegularFiles(t *testing.T) {
@@ -98,6 +102,58 @@ func TestSyncStopIdempotent(t *testing.T) {
 	}
 	wg.Wait()
 	s.Stop()
+}
+
+func TestStartTwiceRunsSingleWatchLoop(t *testing.T) {
+	dir := t.TempDir()
+	events := make(chan fsnotify.Event, 2)
+	events <- fsnotify.Event{Op: fsnotify.Write}
+	events <- fsnotify.Event{Op: fsnotify.Write}
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	stop := make(chan struct{})
+	var cleanupOnce stdsync.Once
+	cleanup := func() {
+		cleanupOnce.Do(func() {
+			close(release)
+			close(stop)
+		})
+	}
+	defer cleanup()
+
+	s := &Sync{
+		Dir:     dir,
+		watcher: &fsnotify.Watcher{Events: events},
+		stop:    stop,
+		OnChange: func(files []transport.FileInfo) {
+			entered <- struct{}{}
+			<-release
+		},
+	}
+
+	var startWg stdsync.WaitGroup
+	for i := 0; i < 8; i++ {
+		startWg.Add(1)
+		go func() {
+			defer startWg.Done()
+			s.Start()
+		}()
+	}
+	startWg.Wait()
+	s.Start()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnChange was not called after Start")
+	}
+
+	select {
+	case <-entered:
+		t.Fatal("second OnChange started while first callback was still blocked; Start spawned concurrent watch loops")
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 func TestNewRejectsNonDirectory(t *testing.T) {

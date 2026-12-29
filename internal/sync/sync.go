@@ -18,9 +18,10 @@ type Sync struct {
 	Dir      string
 	OnChange func(files []transport.FileInfo)
 
-	watcher  *fsnotify.Watcher
-	stop     chan struct{}
-	stopOnce stdsync.Once
+	watcher   *fsnotify.Watcher
+	stop      chan struct{}
+	startOnce stdsync.Once
+	stopOnce  stdsync.Once
 }
 
 func New(dir string) (*Sync, error) {
@@ -51,7 +52,9 @@ func New(dir string) (*Sync, error) {
 }
 
 func (s *Sync) Start() {
-	go s.watch()
+	s.startOnce.Do(func() {
+		go s.watch()
+	})
 }
 
 func (s *Sync) Stop() {
