@@ -77,11 +77,26 @@ func WriteMessage(conn net.Conn, msg *Message) error {
 	if err != nil {
 		return err
 	}
-	if err := binary.Write(conn, binary.BigEndian, uint32(len(data))); err != nil {
-		return err
+	if len(data) > maxMessageSize {
+		return fmt.Errorf("message size %d exceeds maximum %d", len(data), maxMessageSize)
 	}
-	_, err = conn.Write(data)
-	return err
+	frame := make([]byte, 4+len(data))
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(data)))
+	copy(frame[4:], data)
+	for len(frame) > 0 {
+		n, err := conn.Write(frame)
+		if n < 0 || n > len(frame) {
+			return fmt.Errorf("invalid write count %d", n)
+		}
+		frame = frame[n:]
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
 }
 
 func SendPayload(conn net.Conn, msgType MessageType, payload interface{}) error {

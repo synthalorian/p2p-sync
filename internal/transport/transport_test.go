@@ -95,3 +95,62 @@ func TestReadMessageRejectsOversizedFrameBeforeAllocation(t *testing.T) {
 		t.Fatal("ReadMessage read payload bytes for oversized frame")
 	}
 }
+
+func TestWriteMessageHandlesShortWrites(t *testing.T) {
+	var buf bytes.Buffer
+	conn := &stubConn{writeFunc: func(p []byte) (int, error) {
+		if len(p) > 5 {
+			p = p[:5]
+		}
+		return buf.Write(p)
+	}}
+
+	payload := `{"name":"a-peer-with-a-longer-name-and-fields"}`
+	if err := WriteMessage(conn, &Message{Type: MsgHello, Payload: json.RawMessage(payload)}); err != nil {
+		t.Fatalf("WriteMessage: %v", err)
+	}
+
+	got, err := ReadMessage(&stubConn{reader: &buf})
+	if err != nil {
+		t.Fatalf("ReadMessage on written frame: %v", err)
+	}
+	if got.Type != MsgHello || string(got.Payload) != payload {
+		t.Fatalf("unexpected message: type=%q payload=%s", got.Type, got.Payload)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("trailing %d unread bytes after frame", buf.Len())
+	}
+}
+
+func TestWriteMessageZeroProgressReturnsError(t *testing.T) {
+	conn := &stubConn{writeFunc: func(p []byte) (int, error) {
+		return 0, nil
+	}}
+	err := WriteMessage(conn, &Message{Type: MsgHello, Payload: json.RawMessage(`{}`)})
+	if err == nil {
+		t.Fatal("expected error when Write makes no progress, got nil")
+	}
+}
+
+func TestWriteMessageRejectsOversizedFrame(t *testing.T) {
+	big := make([]byte, maxMessageSize)
+	for i := range big {
+		big[i] = 'a'
+	}
+	payload, err := json.Marshal(string(big))
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	wrote := false
+	conn := &stubConn{writeFunc: func(p []byte) (int, error) {
+		wrote = true
+		return len(p), nil
+	}}
+	if err := WriteMessage(conn, &Message{Type: MsgFileData, Payload: json.RawMessage(payload)}); err == nil {
+		t.Fatal("expected error for oversized outbound frame, got nil")
+	}
+	if wrote {
+		t.Fatal("WriteMessage wrote bytes for oversized frame")
+	}
+}
