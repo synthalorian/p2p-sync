@@ -56,39 +56,37 @@ func (s *Sync) Scan() ([]transport.FileInfo, error) {
 	}
 	var files []transport.FileInfo
 	for _, entry := range entries {
-		if entry.IsDir() {
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		name := entry.Name()
 		path := filepath.Join(s.Dir, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		hash, err := hashFile(path)
+		hash, size, err := hashFile(path)
 		if err != nil {
 			continue
 		}
 		files = append(files, transport.FileInfo{
 			Name: name,
 			Hash: hash,
-			Size: info.Size(),
+			Size: size,
 		})
 	}
 	return files, nil
 }
 
-func hashFile(path string) (string, error) {
+func hashFile(path string) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 func (s *Sync) watch() {
