@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 
 	"github.com/grandcat/zeroconf"
 )
@@ -59,10 +60,14 @@ func (d *Discovery) Start() error {
 	return nil
 }
 
-func (d *Discovery) handleEntries(entries chan *zeroconf.ServiceEntry) {
+func (d *Discovery) handleEntries(entries <-chan *zeroconf.ServiceEntry) {
+	localIPs := localIPSet()
 	for entry := range entries {
-		if entry.Instance == d.Name {
-			continue // skip self
+		if entry == nil {
+			continue
+		}
+		if d.isSelf(entry, localIPs) {
+			continue
 		}
 		host := ""
 		if len(entry.AddrIPv4) > 0 {
@@ -77,6 +82,44 @@ func (d *Discovery) handleEntries(entries chan *zeroconf.ServiceEntry) {
 			d.OnPeerFound(entry.Instance, host, entry.Port)
 		}
 	}
+}
+
+func (d *Discovery) isSelf(entry *zeroconf.ServiceEntry, localIPs map[string]bool) bool {
+	if entry.Port != d.Port {
+		return false
+	}
+	for _, ip := range entry.AddrIPv4 {
+		if ip != nil && (ip.IsLoopback() || localIPs[ip.String()]) {
+			return true
+		}
+	}
+	for _, ip := range entry.AddrIPv6 {
+		if ip != nil && (ip.IsLoopback() || localIPs[ip.String()]) {
+			return true
+		}
+	}
+	return false
+}
+
+func localIPSet() map[string]bool {
+	set := make(map[string]bool)
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return set
+	}
+	for _, addr := range addrs {
+		switch v := addr.(type) {
+		case *net.IPNet:
+			if v.IP != nil {
+				set[v.IP.String()] = true
+			}
+		case *net.IPAddr:
+			if v.IP != nil {
+				set[v.IP.String()] = true
+			}
+		}
+	}
+	return set
 }
 
 func (d *Discovery) Stop() {
