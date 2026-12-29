@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	stdsync "sync"
 	"testing"
 )
 
@@ -77,5 +78,38 @@ func TestScanSkipsSymlinksOutsideDir(t *testing.T) {
 		if f.Name == "link.txt" || f.Name == "dirlink" {
 			t.Fatalf("Scan included symlink %q: %+v", f.Name, f)
 		}
+	}
+}
+
+func TestSyncStopIdempotent(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	s.Start()
+
+	var wg stdsync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Stop()
+		}()
+	}
+	wg.Wait()
+	s.Stop()
+}
+
+func TestNewRejectsNonDirectory(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "regular.txt")
+	if err := os.WriteFile(file, []byte("data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(file)
+	if err == nil {
+		if s != nil {
+			s.Stop()
+		}
+		t.Fatal("expected error when New is given a regular file, got nil")
 	}
 }

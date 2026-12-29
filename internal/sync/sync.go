@@ -3,10 +3,12 @@ package sync
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	stdsync "sync"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/synth/p2p-sync/internal/transport"
@@ -16,14 +18,22 @@ type Sync struct {
 	Dir      string
 	OnChange func(files []transport.FileInfo)
 
-	watcher *fsnotify.Watcher
-	stop    chan struct{}
+	watcher  *fsnotify.Watcher
+	stop     chan struct{}
+	stopOnce stdsync.Once
 }
 
 func New(dir string) (*Sync, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
+	}
+	info, err := os.Stat(absDir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("sync path is not a directory: %s", absDir)
 	}
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -45,8 +55,10 @@ func (s *Sync) Start() {
 }
 
 func (s *Sync) Stop() {
-	close(s.stop)
-	s.watcher.Close()
+	s.stopOnce.Do(func() {
+		close(s.stop)
+		s.watcher.Close()
+	})
 }
 
 func (s *Sync) Scan() ([]transport.FileInfo, error) {
